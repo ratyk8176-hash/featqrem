@@ -215,6 +215,10 @@ class TestNetworkLive(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ssrf2["ok"])
         ssrf3 = await sys_mod.check_url_status("http://localhost:8080")
         self.assertFalse(ssrf3["ok"])
+        ssrf4 = await sys_mod.check_url_status("http://10.0.0.1/admin")
+        self.assertFalse(ssrf4["ok"])
+        ok_hop, _ = await sys_mod._validate_public_url("http://192.168.0.1/test")
+        self.assertFalse(ok_hop)
         ok = await sys_mod.check_url_status("example.com")
         print(f"[DIAG] example.com check: ok={ok['ok']} status={ok.get('status')} ms={ok.get('ms')}")
 

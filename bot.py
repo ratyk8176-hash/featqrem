@@ -498,8 +498,9 @@ def build_bot_and_dispatcher(ctx: AppContext, preferred_tg_ip: str | None = None
                 caption=f"🖥 Скриншот ({w}×{h}, {format_bytes(len(data))})",
             )
         except Exception as exc:
-            ctx.log.add("ERR", "SYS", f"Ошибка скриншота: {exc}")
-            await message.answer(f"✖ Не удалось сделать скриншот: {html.escape(str(exc))}")
+            safe_exc = redact_secrets(str(exc), (ctx.cfg.bot_token,))
+            ctx.log.add("ERR", "SYS", f"Ошибка скриншота: {safe_exc}")
+            await message.answer(f"✖ Не удалось сделать скриншот: {html.escape(safe_exc)}")
 
     @router.message(Command("status"))
     async def cmd_status(message: Message) -> None:
@@ -580,8 +581,9 @@ def build_bot_and_dispatcher(ctx: AppContext, preferred_tg_ip: str | None = None
             await callback.message.answer_photo(photo=photo, caption=caption)
             ctx.log.add("OK", "BOT", f"Скриншот экрана (монитор {mon_idx})")
         except Exception as exc:
-            ctx.log.add("ERR", "SYS", f"Ошибка скриншота: {exc}")
-            await callback.message.answer(f"✖ Не удалось сделать скриншот (возможно, экран заблокирован): {html.escape(str(exc))}")
+            safe_exc = redact_secrets(str(exc), (ctx.cfg.bot_token,))
+            ctx.log.add("ERR", "SYS", f"Ошибка скриншота: {safe_exc}")
+            await callback.message.answer(f"✖ Не удалось сделать скриншот (возможно, экран заблокирован): {html.escape(safe_exc)}")
 
     @router.callback_query(F.data.startswith("scrd:"))
     async def cb_screen_delayed(callback: CallbackQuery) -> None:
@@ -608,8 +610,9 @@ def build_bot_and_dispatcher(ctx: AppContext, preferred_tg_ip: str | None = None
                 caption=f"⏱ Скриншот через {delay} сек • {w}×{h} • {format_bytes(len(data))}",
             )
         except Exception as exc:
-            ctx.log.add("ERR", "SYS", f"Ошибка отложенного скриншота: {exc}")
-            await callback.message.answer(f"✖ Не удалось сделать скриншот: {html.escape(str(exc))}")
+            safe_exc = redact_secrets(str(exc), (ctx.cfg.bot_token,))
+            ctx.log.add("ERR", "SYS", f"Ошибка отложенного скриншота: {safe_exc}")
+            await callback.message.answer(f"✖ Не удалось сделать скриншот: {html.escape(safe_exc)}")
 
     # --- Status ---
     @router.callback_query(F.data == "act:status")
@@ -727,7 +730,7 @@ def build_bot_and_dispatcher(ctx: AppContext, preferred_tg_ip: str | None = None
     @router.message(InputState.waiting_popup_text)
     async def handle_popup_text(message: Message, state: FSMContext) -> None:
         await state.clear()
-        text = (message.text or "").strip()
+        text = (message.text or "").strip()[:1000]
         if not text:
             await message.answer("Пустой текст — отмена.", reply_markup=kb_msg())
             return
@@ -755,7 +758,7 @@ def build_bot_and_dispatcher(ctx: AppContext, preferred_tg_ip: str | None = None
     @router.message(InputState.waiting_question_text)
     async def handle_question_text(message: Message, state: FSMContext) -> None:
         await state.clear()
-        text = (message.text or "").strip()
+        text = (message.text or "").strip()[:1000]
         if not text:
             await message.answer("Пустой текст — отмена.", reply_markup=kb_msg())
             return
@@ -816,7 +819,7 @@ def build_bot_and_dispatcher(ctx: AppContext, preferred_tg_ip: str | None = None
     @router.message(InputState.waiting_tts_text)
     async def handle_tts_text(message: Message, state: FSMContext) -> None:
         await state.clear()
-        text = (message.text or "").strip()
+        text = (message.text or "").strip()[:500]
         if not text:
             await message.answer("Пустой текст — отмена.", reply_markup=kb_main(ctx.cfg))
             return
@@ -832,9 +835,10 @@ def build_bot_and_dispatcher(ctx: AppContext, preferred_tg_ip: str | None = None
                 ctx.cfg.tts_volume,
             )
             if not ok:
-                ctx.log.add("ERR", "SYS", f"Ошибка TTS: {err}")
+                safe_err = redact_secrets(err, (ctx.cfg.bot_token,))
+                ctx.log.add("ERR", "SYS", f"Ошибка TTS: {safe_err}")
                 try:
-                    await bot.send_message(chat_id, f"✖ Ошибка озвучки: {html.escape(err)}")
+                    await bot.send_message(chat_id, f"✖ Ошибка озвучки: {html.escape(safe_err)}")
                 except Exception:
                     pass
 
@@ -1062,8 +1066,9 @@ def build_bot_and_dispatcher(ctx: AppContext, preferred_tg_ip: str | None = None
                     reply_markup=kb_timer(),
                 )
             except Exception as exc:
-                ctx.log.add("ERR", "SYS", f"Ошибка таймера: {exc}")
-                await message.answer(f"✖ Не удалось задать таймер: {html.escape(str(exc))}", reply_markup=kb_timer())
+                safe_exc = redact_secrets(str(exc), (ctx.cfg.bot_token,))
+                ctx.log.add("ERR", "SYS", f"Ошибка таймера: {safe_exc}")
+                await message.answer(f"✖ Не удалось задать таймер: {html.escape(safe_exc)}", reply_markup=kb_timer())
 
     # --- Alerts Settings ---
     @router.callback_query(F.data == "menu:alerts")

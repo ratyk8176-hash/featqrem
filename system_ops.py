@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import aiohttp
 from aiohttp.abc import AbstractResolver, ResolveResult
@@ -29,7 +29,7 @@ import mss
 import psutil
 from PIL import Image, ImageGrab
 
-from config import is_private_or_local_host, normalize_http_url, redact_secrets
+from config import is_private_or_local_host, normalize_http_url, redact_secrets, restrict_file_permissions
 
 # Windows Virtual-Key Codes
 VK_LWIN = 0x5B
@@ -100,6 +100,7 @@ class EventLog:
         if log_path is not None:
             try:
                 log_path.parent.mkdir(parents=True, exist_ok=True)
+                restrict_file_permissions(log_path.parent)
                 logger = logging.getLogger(f"featqrem.file.{id(self)}")
                 logger.setLevel(logging.INFO)
                 logger.propagate = False
@@ -111,6 +112,7 @@ class EventLog:
                 )
                 handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
                 logger.addHandler(handler)
+                restrict_file_permissions(log_path)
                 self._file_logger = logger
             except Exception:
                 self._file_logger = None
@@ -1235,45 +1237,65 @@ async def run_download_speed_test(size_bytes: int = 5_242_880) -> dict[str, Any]
         return {"ok": False, "error": str(exc) or exc.__class__.__name__}
 
 
-async def check_url_status(raw_url: str) -> dict[str, Any]:
+async def _validate_public_url(raw_url: str) -> tuple[bool, str]:
+    """Validate URL scheme and verify host & every resolved IP is globally routable."""
     url = normalize_http_url(raw_url)
     if not url:
-        return {"ok": False, "error": "Некорректный адрес сайта или URL."}
+        return False, "Некорректный адрес сайта или URL."
     parsed = urlparse(url)
     host = parsed.hostname or ""
-    # SSRF guard: block localhost / private / link-local literals and resolved IPs
     if is_private_or_local_host(host):
-        return {"ok": False, "url": url, "error": "Локальные и приватные адреса заблокированы из соображений безопасности."}
+        return False, "Локальные и приватные адреса заблокированы из соображений безопасности."
     try:
         infos = await asyncio.to_thread(socket.getaddrinfo, host, parsed.port or 443, 0, socket.SOCK_STREAM)
+        if not infos:
+            return False, "Не удалось разрешить домен."
         for info in infos:
             ip_str = info[4][0]
             if not ipaddress.ip_address(ip_str).is_global:
-                return {"ok": False, "url": url, "error": "Домен указывает на приватный/локальный IP (заблокировано)."}
+                return False, "Домен указывает на приватный/локальный IP (заблокировано)."
     except socket.gaierror as exc:
-        return {"ok": False, "url": url, "error": f"Не удалось разрешить домен: {exc}"}
-    except Exception:
-        pass
+        return False, f"Не удалось разрешить домен: {exc}"
+    except Exception as exc:
+        return False, f"Ошибка проверки адреса: {exc}"
+    return True, url
+
+
+async def check_url_status(raw_url: str, max_redirects: int = 5) -> dict[str, Any]:
+    """Check HTTP status safely with per-hop SSRF validation on every redirect."""
+    ok, current_url = await _validate_public_url(raw_url)
+    if not ok:
+        return {"ok": False, "url": raw_url, "error": current_url}
+    start_url = current_url
     timeout = aiohttp.ClientTimeout(total=10)
     t0 = time.perf_counter()
     try:
-        async with aiohttp.ClientSession(timeout=timeout, headers={"User-Agent": "featqrem/2.1"}) as session:
-            async with session.get(url, allow_redirects=True) as resp:
-                final_host = resp.url.host or ""
-                if final_host and is_private_or_local_host(final_host):
-                    return {"ok": False, "url": url, "error": "Редирект на локальный/приватный адрес заблокирован."}
-                elapsed_ms = (time.perf_counter() - t0) * 1000.0
-                return {
-                    "ok": True,
-                    "url": url,
-                    "final_url": str(resp.url),
-                    "status": resp.status,
-                    "reason": resp.reason or "",
-                    "ms": round(elapsed_ms, 1),
-                    "server": resp.headers.get("Server", "—"),
-                }
+        async with aiohttp.ClientSession(timeout=timeout, headers={"User-Agent": "featqrem/2.1.1"}) as session:
+            for _ in range(max_redirects + 1):
+                async with session.get(current_url, allow_redirects=False) as resp:
+                    if resp.status in (301, 302, 303, 307, 308):
+                        loc = resp.headers.get("Location", "").strip()
+                        if not loc:
+                            break
+                        next_url = urljoin(current_url, loc)
+                        hop_ok, checked = await _validate_public_url(next_url)
+                        if not hop_ok:
+                            return {"ok": False, "url": start_url, "error": f"Редирект заблокирован: {checked}"}
+                        current_url = checked
+                        continue
+                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                    return {
+                        "ok": True,
+                        "url": start_url,
+                        "final_url": current_url,
+                        "status": resp.status,
+                        "reason": (resp.reason or "")[:60],
+                        "ms": round(elapsed_ms, 1),
+                        "server": (resp.headers.get("Server", "—"))[:80],
+                    }
+            return {"ok": False, "url": start_url, "error": "Слишком много редиректов."}
     except Exception as exc:
-        return {"ok": False, "url": url, "error": redact_secrets(str(exc) or exc.__class__.__name__)}
+        return {"ok": False, "url": start_url, "error": redact_secrets(str(exc) or exc.__class__.__name__)}
 
 
 def get_network_interfaces_html() -> str:

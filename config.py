@@ -13,7 +13,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 APP_NAME = "featqrem"
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.1.1"
 
 TOKEN_RE = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{30,60}$")
 TOKEN_FIND_RE = re.compile(r"(?<!\d)\d{5,15}:[A-Za-z0-9_-]{25,}")
@@ -82,10 +82,10 @@ def is_private_or_local_host(host: str) -> bool:
 
 
 def restrict_file_permissions(path: Path) -> None:
-    """Restrict config.json ACL on Windows to the current user only (best-effort)."""
+    """Restrict file or directory ACL on Windows to the current user only (best-effort)."""
     if os.name != "nt":
         try:
-            os.chmod(path, 0o600)
+            os.chmod(path, 0o700 if path.is_dir() else 0o600)
         except OSError:
             pass
         return
@@ -94,11 +94,12 @@ def restrict_file_permissions(path: Path) -> None:
         return
     domain = os.environ.get("USERDOMAIN", "").strip()
     principal = f"{domain}\\{user}" if domain else user
+    perm = f"{principal}:(OI)(CI)(F)" if path.is_dir() else f"{principal}:(R,W)"
     try:
         startupinfo = subprocess.STARTUPINFO()
         startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         subprocess.run(
-            ["icacls", str(path), "/inheritance:r", "/grant:r", f"{principal}:(R,W)"],
+            ["icacls", str(path), "/inheritance:r", "/grant:r", perm],
             capture_output=True,
             check=False,
             timeout=5,
@@ -300,11 +301,13 @@ def save_config(cfg: AppConfig, path: Path | None = None) -> Path:
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(cfg.to_dict(), ensure_ascii=False, indent=2)
     fd, tmp_name = tempfile.mkstemp(dir=str(cfg_path.parent), prefix=".cfg_", suffix=".tmp")
+    tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as tmp_file:
             tmp_file.write(payload)
+        # Lock ACL before moving into place so config.json is never broadly readable
+        restrict_file_permissions(tmp_path)
         os.replace(tmp_name, cfg_path)
-        restrict_file_permissions(cfg_path)
     except Exception:
         try:
             os.unlink(tmp_name)
