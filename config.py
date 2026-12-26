@@ -13,7 +13,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 APP_NAME = "featqrem"
-APP_VERSION = "2.1.1"
+APP_VERSION = "2.2.0"
 
 TOKEN_RE = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{30,60}$")
 TOKEN_FIND_RE = re.compile(r"(?<!\d)\d{5,15}:[A-Za-z0-9_-]{25,}")

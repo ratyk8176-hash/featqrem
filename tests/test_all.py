@@ -259,6 +259,12 @@ class TestBotAndUI(unittest.IsolatedAsyncioTestCase):
             len(bot_mod.kb_main(cfg).inline_keyboard),
         )
         keyboards.append(bot_mod.kb_main(cfg_extra))
+        main_callbacks = [
+            btn.callback_data
+            for row in bot_mod.kb_main(cfg).inline_keyboard
+            for btn in row
+        ]
+        self.assertIn("act:away", main_callbacks)
         for kb in keyboards:
             for row in kb.inline_keyboard:
                 for btn in row:
@@ -268,6 +274,13 @@ class TestBotAndUI(unittest.IsolatedAsyncioTestCase):
                             64,
                             f"callback_data too long: {btn.callback_data}",
                         )
+
+    def test_custom_icon_asset(self) -> None:
+        ico_path = ROOT / "assets" / "featqrem.ico"
+        self.assertTrue(ico_path.is_file())
+        img = Image.open(ico_path)
+        self.assertEqual(img.format, "ICO")
+        self.assertGreaterEqual(len(img.info.get("sizes", set())), 4)
 
     async def test_admin_middleware_blocks_and_allows(self) -> None:
         cfg = cfg_mod.AppConfig(

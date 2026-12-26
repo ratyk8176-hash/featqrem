@@ -32,6 +32,7 @@ from system_ops import (
     EventLog,
     ShutdownTimer,
     TelegramFallbackResolver,
+    activate_away_mode,
     adjust_volume,
     capture_screenshot,
     check_internet_health,
@@ -201,6 +202,9 @@ def kb_main(cfg: AppConfig | None = None) -> InlineKeyboardMarkup:
         [
             InlineKeyboardButton(text="⏱ Таймер выкл.", callback_data="menu:timer"),
             InlineKeyboardButton(text="🔔 Мониторинг", callback_data="menu:alerts"),
+        ],
+        [
+            InlineKeyboardButton(text="🚶 Отошёл (пауза + мут + блок)", callback_data="act:away"),
         ],
         [
             InlineKeyboardButton(text="🔒 Блокировка", callback_data="act:lock"),
@@ -436,6 +440,7 @@ def help_text() -> str:
         "• /net — проверка интернета\n"
         "• /media — управление звуком и медиа\n"
         "• /apps — быстрый запуск программ\n"
+        "• /away — режим «Отошёл» (пауза + мут + блок)\n"
         "• /timer — таймер выключения\n"
         "• /help — эта справка\n\n"
         "Добавить свои программы, открыть настройки (в т.ч. <b>11 — экспериментальные</b>) или сменить токен можно в окне CMD (клавиши <b>[O]</b> и <b>[R]</b>)."
@@ -533,6 +538,16 @@ def build_bot_and_dispatcher(ctx: AppContext, preferred_tg_ip: str | None = None
         await message.answer(
             f"<b>⏱ Таймер выключения</b>\n{ctx.timer.status_text()}",
             reply_markup=kb_timer(),
+        )
+
+    @router.message(Command("away"))
+    async def cmd_away(message: Message) -> None:
+        ctx.log.inc_command()
+        await asyncio.to_thread(activate_away_mode)
+        ctx.log.add("OK", "SYS", "Активирован режим «Отошёл» (/away)")
+        await message.answer(
+            "🚶 <b>Режим «Отошёл» включён:</b>\n• медиа поставлено на паузу\n• звук заглушён (мут)\n• экран заблокирован",
+            reply_markup=kb_main(ctx.cfg),
         )
 
     # --- Navigation ---
@@ -1102,6 +1117,18 @@ def build_bot_and_dispatcher(ctx: AppContext, preferred_tg_ip: str | None = None
         await callback.answer("Сохранено")
 
     # --- Power Actions ---
+    @router.callback_query(F.data == "act:away")
+    async def cb_away(callback: CallbackQuery) -> None:
+        await asyncio.to_thread(activate_away_mode)
+        ctx.log.inc_command()
+        ctx.log.add("OK", "SYS", "Активирован режим «Отошёл» (пауза + мут + блок)")
+        await safe_edit(
+            callback,
+            "🚶 <b>Режим «Отошёл» включён:</b>\n• медиа поставлено на паузу\n• звук заглушён (мут)\n• экран заблокирован",
+            kb_main(ctx.cfg),
+        )
+        await callback.answer("🚶 Отошёл: пауза + мут + блок")
+
     @router.callback_query(F.data == "act:lock")
     async def cb_lock(callback: CallbackQuery) -> None:
         await asyncio.to_thread(lock_pc)
@@ -1205,6 +1232,7 @@ async def register_bot_commands(bot: Bot) -> None:
         BotCommand(command="net", description="Проверка интернета"),
         BotCommand(command="media", description="Медиа и громкость"),
         BotCommand(command="apps", description="Быстрый запуск программ"),
+        BotCommand(command="away", description="Отошёл (пауза + мут + блок)"),
         BotCommand(command="timer", description="Таймер выключения"),
         BotCommand(command="help", description="Справка"),
     ]

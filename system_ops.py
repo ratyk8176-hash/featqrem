@@ -820,6 +820,37 @@ def toggle_mute() -> dict[str, Any]:
     return get_volume_state()
 
 
+def set_mute(muted: bool) -> dict[str, Any]:
+    """Explicitly mute or unmute speakers (unlike toggle_mute, never accidentally flips state)."""
+    target = bool(muted)
+    comtypes_mod = None
+    try:
+        device, endpoint, comtypes_mod = _get_pycaw_volume_interface()
+        if hasattr(device, "muted"):
+            device.muted = target
+        else:
+            endpoint.SetMute(1 if target else 0, None)
+    except Exception:
+        state = get_volume_state()
+        if state["muted"] is not None and bool(state["muted"]) != target:
+            media_key("mute")
+    finally:
+        if comtypes_mod is not None:
+            try:
+                comtypes_mod.CoUninitialize()
+            except Exception:
+                pass
+    return get_volume_state()
+
+
+def activate_away_mode() -> dict[str, Any]:
+    """One-tap Away mode: mute audio explicitly, send Play/Pause media key, and lock screen."""
+    vol = set_mute(True)
+    media_key("play")
+    lock_pc()
+    return {"muted": vol.get("muted"), "percent": vol.get("percent")}
+
+
 # ---------------------------------------------------------------------------
 # Popups, Sound Test, & Thread-Safe TTS Worker
 # ---------------------------------------------------------------------------
@@ -1270,7 +1301,7 @@ async def check_url_status(raw_url: str, max_redirects: int = 5) -> dict[str, An
     timeout = aiohttp.ClientTimeout(total=10)
     t0 = time.perf_counter()
     try:
-        async with aiohttp.ClientSession(timeout=timeout, headers={"User-Agent": "featqrem/2.1.1"}) as session:
+        async with aiohttp.ClientSession(timeout=timeout, headers={"User-Agent": "featqrem/2.2.0"}) as session:
             for _ in range(max_redirects + 1):
                 async with session.get(current_url, allow_redirects=False) as resp:
                     if resp.status in (301, 302, 303, 307, 308):
