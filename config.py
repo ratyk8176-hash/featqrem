@@ -13,10 +13,10 @@ from typing import Any
 from urllib.parse import urlparse
 
 APP_NAME = "featqrem"
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.2.1"
 
-TOKEN_RE = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{30,60}$")
-TOKEN_FIND_RE = re.compile(r"(?<!\d)\d{5,15}:[A-Za-z0-9_-]{25,}")
+TOKEN_RE = re.compile(r"^\d{4,20}:[A-Za-z0-9_-]{25,120}$")
+TOKEN_FIND_RE = re.compile(r"(?<!\d)\d{4,20}:[A-Za-z0-9_-]{25,}")
 
 DEFAULT_APPS: dict[str, str] = {
     "Браузер": "https://google.com",
@@ -35,8 +35,74 @@ def get_app_dir() -> Path:
     return Path(__file__).resolve().parent
 
 
-def get_config_path() -> Path:
+def get_user_config_dir() -> Path:
+    """Return persistent per-user config directory (%APPDATA%\\featqrem on Windows)."""
+    if os.name == "nt":
+        appdata = os.environ.get("APPDATA", "").strip()
+        if appdata:
+            return Path(appdata) / APP_NAME
+    return Path.home() / ".config" / APP_NAME
+
+
+def _is_temp_dir(path: Path) -> bool:
+    """Detect if app is running straight out of a temporary archive-extraction folder."""
+    try:
+        resolved = str(path.resolve()).lower()
+        temp_roots = [
+            tempfile.gettempdir(),
+            os.environ.get("TEMP", ""),
+            os.environ.get("TMP", ""),
+        ]
+        for root in temp_roots:
+            if not root:
+                continue
+            root_norm = str(Path(root).resolve()).lower()
+            if resolved == root_norm or resolved.startswith(root_norm + os.sep):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _dir_is_writable(path: Path) -> bool:
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        fd, probe = tempfile.mkstemp(dir=str(path), prefix=".perm_", suffix=".tmp")
+        os.close(fd)
+        os.unlink(probe)
+        return True
+    except OSError:
+        return False
+
+
+def get_portable_config_path() -> Path:
     return get_app_dir() / "config.json"
+
+
+def get_user_config_path() -> Path:
+    return get_user_config_dir() / "config.json"
+
+
+def get_config_path() -> Path:
+    """Return active config path: existing portable -> existing %APPDATA% -> writable non-temp dir."""
+    portable = get_portable_config_path()
+    user_cfg = get_user_config_path()
+    if portable.exists():
+        return portable
+    if user_cfg.exists():
+        return user_cfg
+    app_dir = get_app_dir()
+    if not _is_temp_dir(app_dir) and _dir_is_writable(app_dir):
+        return portable
+    return user_cfg
+
+
+def get_all_config_paths() -> list[Path]:
+    portable = get_portable_config_path()
+    user_cfg = get_user_config_path()
+    if portable.resolve() == user_cfg.resolve():
+        return [portable]
+    return [portable, user_cfg]
 
 
 def normalize_token(raw: str) -> str:
@@ -81,25 +147,57 @@ def is_private_or_local_host(host: str) -> bool:
         return False
 
 
+def _get_current_user_sid() -> str | None:
+    """Get exact Windows SID (works on local, domain, and Microsoft accounts in any locale)."""
+    if os.name != "nt":
+        return None
+    try:
+        startupinfo = subprocess.STARTUPINFO()
+        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        res = subprocess.run(
+            ["whoami", "/user", "/fo", "csv", "/nh"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+            startupinfo=startupinfo,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            parts = [p.strip().strip('"') for p in res.stdout.strip().splitlines()[0].split(",")]
+            if len(parts) >= 2 and parts[1].startswith("S-1-"):
+                return parts[1]
+    except Exception:
+        pass
+    return None
+
+
 def restrict_file_permissions(path: Path) -> None:
-    """Restrict file or directory ACL on Windows to the current user only (best-effort)."""
+    """Restrict file or directory ACL on Windows to current user SID + SYSTEM + Admins (best-effort)."""
     if os.name != "nt":
         try:
             os.chmod(path, 0o700 if path.is_dir() else 0o600)
         except OSError:
             pass
         return
-    user = os.environ.get("USERNAME", "").strip()
-    if not user:
+    sid = _get_current_user_sid()
+    if not sid:
+        # Never risk locking the user out with a guessed principal name
         return
-    domain = os.environ.get("USERDOMAIN", "").strip()
-    principal = f"{domain}\\{user}" if domain else user
-    perm = f"{principal}:(OI)(CI)(F)" if path.is_dir() else f"{principal}:(R,W)"
+    suffix = ":(OI)(CI)(F)" if path.is_dir() else ":(F)"
     try:
         startupinfo = subprocess.STARTUPINFO()
         startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         subprocess.run(
-            ["icacls", str(path), "/inheritance:r", "/grant:r", perm],
+            [
+                "icacls",
+                str(path),
+                "/inheritance:r",
+                "/grant:r",
+                f"*{sid}{suffix}",
+                f"*S-1-5-18{suffix}",       # SYSTEM
+                f"*S-1-5-32-544{suffix}",   # Administrators
+            ],
             capture_output=True,
             check=False,
             timeout=5,
@@ -159,6 +257,24 @@ def normalize_proxy_url(raw: str) -> str:
     return val
 
 
+def _safe_int(value: Any, default: int, lo: int, hi: int) -> int:
+    try:
+        if value is None or isinstance(value, bool):
+            return default
+        return max(lo, min(hi, int(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_float(value: Any, default: float, lo: float, hi: float) -> float:
+    try:
+        if value is None or isinstance(value, bool):
+            return default
+        return max(lo, min(hi, float(value)))
+    except (TypeError, ValueError):
+        return default
+
+
 @dataclass
 class AlertSettings:
     startup_notify: bool = True
@@ -216,11 +332,11 @@ class AppConfig:
             alerts = AlertSettings(
                 startup_notify=bool(alerts_raw.get("startup_notify", True)),
                 cpu_alert_enabled=bool(alerts_raw.get("cpu_alert_enabled", False)),
-                cpu_threshold=max(50, min(99, int(alerts_raw.get("cpu_threshold", 92)))),
+                cpu_threshold=_safe_int(alerts_raw.get("cpu_threshold"), 92, 50, 99),
                 ram_alert_enabled=bool(alerts_raw.get("ram_alert_enabled", False)),
-                ram_threshold=max(50, min(99, int(alerts_raw.get("ram_threshold", 92)))),
+                ram_threshold=_safe_int(alerts_raw.get("ram_threshold"), 92, 50, 99),
                 battery_alert_enabled=bool(alerts_raw.get("battery_alert_enabled", True)),
-                battery_threshold=max(5, min(50, int(alerts_raw.get("battery_threshold", 20)))),
+                battery_threshold=_safe_int(alerts_raw.get("battery_threshold"), 20, 5, 50),
             )
 
         apps_raw = data.get("apps")
@@ -229,29 +345,7 @@ class AppConfig:
         else:
             apps = dict(DEFAULT_APPS)
 
-        admin_raw = data.get("admin_id", 0)
-        try:
-            admin_id = int(admin_raw)
-        except (TypeError, ValueError):
-            admin_id = 0
-
-        tts_rate = data.get("tts_rate", 175)
-        try:
-            tts_rate = max(80, min(300, int(tts_rate)))
-        except (TypeError, ValueError):
-            tts_rate = 175
-
-        tts_volume = data.get("tts_volume", 1.0)
-        try:
-            tts_volume = max(0.1, min(1.0, float(tts_volume)))
-        except (TypeError, ValueError):
-            tts_volume = 1.0
-
-        volume_step = data.get("volume_step", 10)
-        try:
-            volume_step = max(2, min(25, int(volume_step)))
-        except (TypeError, ValueError):
-            volume_step = 10
+        admin_id = _safe_int(data.get("admin_id"), 0, 0, 10**18)
 
         exp_raw = data.get("experimental")
         experimental = ExperimentalSettings()
@@ -267,27 +361,26 @@ class AppConfig:
             )
 
         return cls(
-            bot_token=normalize_token(str(data.get("bot_token", ""))),
+            bot_token=normalize_token(str(data.get("bot_token") or "")),
             admin_id=admin_id if admin_id > 0 else 0,
-            bot_username=str(data.get("bot_username", "")).strip(),
-            bot_first_name=str(data.get("bot_first_name", "")).strip(),
-            proxy_url=normalize_proxy_url(str(data.get("proxy_url", ""))),
+            bot_username=str(data.get("bot_username") or "").strip(),
+            bot_first_name=str(data.get("bot_first_name") or "").strip(),
+            proxy_url=normalize_proxy_url(str(data.get("proxy_url") or "")),
             apps=apps,
             alerts=alerts,
             experimental=experimental,
-            tts_rate=tts_rate,
-            tts_volume=tts_volume,
-            screenshot_delay_sec=max(1, min(30, int(data.get("screenshot_delay_sec", 5)))),
-            volume_step=volume_step,
+            tts_rate=_safe_int(data.get("tts_rate"), 175, 80, 300),
+            tts_volume=_safe_float(data.get("tts_volume"), 1.0, 0.1, 1.0),
+            screenshot_delay_sec=_safe_int(data.get("screenshot_delay_sec"), 5, 1, 30),
+            volume_step=_safe_int(data.get("volume_step"), 10, 2, 25),
         )
 
 
-def load_config(path: Path | None = None) -> AppConfig | None:
-    cfg_path = path or get_config_path()
+def _read_config_file(cfg_path: Path) -> AppConfig | None:
     if not cfg_path.exists():
         return None
     try:
-        raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+        raw = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
         if not isinstance(raw, dict):
             return None
         return AppConfig.from_dict(raw)
@@ -295,9 +388,18 @@ def load_config(path: Path | None = None) -> AppConfig | None:
         return None
 
 
-def save_config(cfg: AppConfig, path: Path | None = None) -> Path:
-    """Save config atomically so crashes never corrupt config.json."""
-    cfg_path = path or get_config_path()
+def load_config(path: Path | None = None) -> AppConfig | None:
+    """Load config from explicit path, or check portable dir then persistent %APPDATA%\\featqrem."""
+    if path is not None:
+        return _read_config_file(path)
+    for candidate in get_all_config_paths():
+        cfg = _read_config_file(candidate)
+        if cfg is not None:
+            return cfg
+    return None
+
+
+def _atomic_write_config(cfg: AppConfig, cfg_path: Path) -> Path:
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(cfg.to_dict(), ensure_ascii=False, indent=2)
     fd, tmp_name = tempfile.mkstemp(dir=str(cfg_path.parent), prefix=".cfg_", suffix=".tmp")
@@ -305,7 +407,6 @@ def save_config(cfg: AppConfig, path: Path | None = None) -> Path:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as tmp_file:
             tmp_file.write(payload)
-        # Lock ACL before moving into place so config.json is never broadly readable
         restrict_file_permissions(tmp_path)
         os.replace(tmp_name, cfg_path)
     except Exception:
@@ -315,3 +416,19 @@ def save_config(cfg: AppConfig, path: Path | None = None) -> Path:
             pass
         raise
     return cfg_path
+
+
+def save_config(cfg: AppConfig, path: Path | None = None) -> Path:
+    """Save config atomically; falls back to %APPDATA%\\featqrem if exe dir is temp or read-only."""
+    if path is not None:
+        return _atomic_write_config(cfg, path)
+
+    primary = get_config_path()
+    try:
+        saved = _atomic_write_config(cfg, primary)
+        return saved
+    except OSError:
+        fallback = get_user_config_path()
+        if fallback != primary:
+            return _atomic_write_config(cfg, fallback)
+        raise

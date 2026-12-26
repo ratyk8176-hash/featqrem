@@ -21,6 +21,7 @@ from config import (
     APP_VERSION,
     AppConfig,
     DEFAULT_APPS,
+    get_all_config_paths,
     get_config_path,
     is_valid_token_format,
     normalize_proxy_url,
@@ -292,17 +293,18 @@ async def run_setup_wizard(console: Console, existing: AppConfig | None = None) 
     console.print("[bold bright_blue]━━ Шаг 2 из 2 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[/bold bright_blue]")
     _prompt_admin_id(console, cfg, allow_cancel=False)
 
-    save_config(cfg)
+    saved_path = save_config(cfg)
+    console.print(f"[dim]  Конфиг сохранён: {rich_escape(str(saved_path))}[/dim]")
     return cfg
 
 
 def reset_config_file(console: Console) -> AppConfig:
-    path = get_config_path()
-    try:
-        if path.exists():
-            path.unlink()
-    except OSError:
-        pass
+    for path in get_all_config_paths():
+        try:
+            if path.exists():
+                path.unlink()
+        except OSError:
+            pass
     console.print("[bright_yellow]✔ Токен, Admin ID и настройки сброшены.[/bright_yellow]")
     time.sleep(0.6)
     return AppConfig()

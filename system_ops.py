@@ -1301,7 +1301,7 @@ async def check_url_status(raw_url: str, max_redirects: int = 5) -> dict[str, An
     timeout = aiohttp.ClientTimeout(total=10)
     t0 = time.perf_counter()
     try:
-        async with aiohttp.ClientSession(timeout=timeout, headers={"User-Agent": "featqrem/2.2.0"}) as session:
+        async with aiohttp.ClientSession(timeout=timeout, headers={"User-Agent": "featqrem/2.2.1"}) as session:
             for _ in range(max_redirects + 1):
                 async with session.get(current_url, allow_redirects=False) as resp:
                     if resp.status in (301, 302, 303, 307, 308):

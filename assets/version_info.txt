@@ -1,7 +1,7 @@
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(2, 2, 0, 0),
-    prodvers=(2, 2, 0, 0),
+    filevers=(2, 2, 1, 0),
+    prodvers=(2, 2, 1, 0),
     mask=0x3F,
     flags=0x0,
     OS=0x40004,
@@ -16,12 +16,12 @@ VSVersionInfo(
         [
           StringStruct('CompanyName', 'featqrem'),
           StringStruct('FileDescription', 'featqrem - Local Telegram PC Remote'),
-          StringStruct('FileVersion', '2.2.0.0'),
+          StringStruct('FileVersion', '2.2.1.0'),
           StringStruct('InternalName', 'featqrem'),
           StringStruct('LegalCopyright', 'MIT License'),
           StringStruct('OriginalFilename', 'featqrem.exe'),
           StringStruct('ProductName', 'featqrem'),
-          StringStruct('ProductVersion', '2.2.0'),
+          StringStruct('ProductVersion', '2.2.1'),
         ]
       )
     ]),

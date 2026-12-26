@@ -108,6 +108,39 @@ class TestConfig(unittest.TestCase):
             p.write_text("{not valid json", encoding="utf-8")
             self.assertIsNone(cfg_mod.load_config(p))
 
+    def test_config_persistence_bom_null_fields_and_sid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "config.json"
+            sample_token = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"
+            # UTF-8 with BOM + broken/null optional fields must NOT wipe token or admin_id
+            payload = (
+                '{"bot_token":"' + sample_token + '","admin_id":"555666777",'
+                '"screenshot_delay_sec":null,"tts_rate":"bad","volume_step":true,'
+                '"alerts":{"cpu_threshold":null,"ram_threshold":"x"}}'
+            )
+            p.write_text(payload, encoding="utf-8-sig")
+            loaded = cfg_mod.load_config(p)
+            self.assertIsNotNone(loaded)
+            assert loaded is not None
+            self.assertTrue(loaded.is_configured())
+            self.assertEqual(loaded.admin_id, 555666777)
+            self.assertEqual(loaded.screenshot_delay_sec, 5)
+            self.assertEqual(loaded.tts_rate, 175)
+            self.assertEqual(loaded.volume_step, 10)
+            self.assertEqual(loaded.alerts.cpu_threshold, 92)
+            # Re-save with SID ACL and read back cleanly
+            cfg_mod.save_config(loaded, p)
+            reloaded = cfg_mod.load_config(p)
+            self.assertIsNotNone(reloaded)
+            assert reloaded is not None
+            self.assertEqual(reloaded.bot_token, sample_token)
+            self.assertTrue(cfg_mod._is_temp_dir(Path(tmp)))
+            if os.name == "nt":
+                sid = cfg_mod._get_current_user_sid()
+                self.assertIsNotNone(sid)
+                assert sid is not None
+                self.assertTrue(sid.startswith("S-1-"))
+
 
 class TestSystemOps(unittest.TestCase):
     def test_formatting(self) -> None:
