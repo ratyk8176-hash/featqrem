@@ -1,0 +1,37 @@
+{
+  "bot_token": "1234567890:YOUR_BOT_TOKEN_FROM_BOTFATHER",
+  "admin_id": 123456789,
+  "bot_username": "",
+  "bot_first_name": "",
+  "proxy_url": "",
+  "apps": {
+    "Браузер": "https://google.com",
+    "Проводник": "explorer.exe",
+    "Блокнот": "notepad.exe",
+    "Калькулятор": "calc.exe",
+    "Диспетчер задач": "taskmgr.exe",
+    "Настройки Windows": "ms-settings:"
+  },
+  "alerts": {
+    "startup_notify": true,
+    "cpu_alert_enabled": false,
+    "cpu_threshold": 92,
+    "ram_alert_enabled": false,
+    "ram_threshold": 92,
+    "battery_alert_enabled": true,
+    "battery_threshold": 20
+  },
+  "experimental": {
+    "auto_detect_proxy": true,
+    "fast_jpeg_screenshots": false,
+    "lite_screenshot_resize": false,
+    "extra_power_buttons": false,
+    "detailed_cpu_cores": false,
+    "confirm_window_actions": true,
+    "auto_reconnect": true
+  },
+  "tts_rate": 175,
+  "tts_volume": 1.0,
+  "screenshot_delay_sec": 5,
+  "volume_step": 10
+}

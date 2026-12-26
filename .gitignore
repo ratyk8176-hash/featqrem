@@ -1,0 +1,30 @@
+# Local secrets & user config (NEVER commit!)
+config.json
+.env
+.env.*
+!.env.example
+
+# Built binaries & PyInstaller artifacts
+*.exe
+*.spec
+build/
+dist/
+
+# Logs & runtime artifacts
+logs/
+*.log
+
+# Python cache & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# IDE & OS files
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+*.tmp
